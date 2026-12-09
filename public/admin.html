@@ -235,6 +235,7 @@ const I18N = {
     waLigneNom: "Nom d'affichage : {v}",
     waLigneCode: "Code SMS : {v}",
     waConnecte: "Ce numéro est connecté : rien à faire.",
+    waConnecteForcer: "Ce numéro est connecté chez Meta.\n\nSi WhatsApp n'affiche qu'un seul trait quand on lui écrit, l'enregistrement est incomplet : vous pouvez le refaire sans risque.\n\nRefaire l'enregistrement maintenant ?",
     waAttente: "Ce numéro n'est pas encore connecté. Si son nom d'affichage est approuvé, il faut l'enregistrer auprès de Meta avec un code PIN à 6 chiffres.\n\nVoulez-vous l'enregistrer maintenant ?",
     waPromptPin: "Choisissez un code PIN à 6 chiffres pour ce numéro (la première fois, il devient son code de vérification en deux étapes).\n\nNotez-le : Meta le redemandera si le numéro doit être ré-enregistré.",
     waPinInvalide: "Le code PIN doit comporter exactement 6 chiffres.",
@@ -1748,6 +1749,7 @@ const I18N = {
     waLigneNom: "Display name: {v}",
     waLigneCode: "SMS code: {v}",
     waConnecte: "This number is connected: nothing to do.",
+    waConnecteForcer: "This number is connected at Meta.\n\nIf WhatsApp shows only one tick when you write to it, the registration is incomplete: you can safely redo it.\n\nRedo the registration now?",
     waAttente: "This number is not connected yet. If its display name is approved, it must be registered with Meta using a 6-digit PIN.\n\nRegister it now?",
     waPromptPin: "Choose a 6-digit PIN for this number (the first time, it becomes its two-step verification code).\n\nWrite it down: Meta will ask for it again if the number must be re-registered.",
     waPinInvalide: "The PIN must be exactly 6 digits.",
@@ -3496,8 +3498,8 @@ async function demarrer(idASelectionner) {
           t("waLigneNumero", { v: v(st.numero) }), t("waLigneStatut", { v: v(st.statut) }),
           t("waLigneNom", { v: v(st.nomVerifie) + " (" + v(st.statutNom) + ")" }), t("waLigneCode", { v: v(st.statutCode) }), ""
         ];
-        if (st.statut === "CONNECTED") { alert(lignes.join("\n") + t("waConnecte")); return; }
-        if (!confirm(lignes.join("\n") + t("waAttente"))) return;
+        // Meme « Connecté », on propose de refaire l'enregistrement (sans risque) : utile quand WhatsApp n'affiche qu'un seul trait en ecrivant au numero.
+        if (!confirm(lignes.join("\n") + t(st.statut === "CONNECTED" ? "waConnecteForcer" : "waAttente"))) return;
         const pin = (prompt(t("waPromptPin"), "") || "").trim();
         if (!pin) return;
         if (!/^\d{6}$/.test(pin)) { alert(t("waPinInvalide")); return; }
