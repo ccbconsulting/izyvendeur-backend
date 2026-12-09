@@ -1,0 +1,12 @@
+IzyVendeur - Etape 104 : Cuisine a la commande
+
+A televerser sur GitHub (Add files via upload) :
+  conversation.js, server.js, db.js, cuisine.js  -> racine du depot
+  public/admin.html                              -> dossier public du depot
+  tests_cuisine/ (facultatif, tests automatiques) -> dossier tests_cuisine du depot
+
+Activation (super-administrateur seul) : /admin > choisir le marchand > Mon compte > case
+« Cuisine a la commande ». Le marchand voit alors l'onglet « Cuisine » ; sans la case, rien n'apparait.
+La nouvelle colonne option_cuisine_commande est creee automatiquement au demarrage (aucune manipulation de base).
+
+Dans les messages de statut envoyes au client (Parametres), le texte {service} est remplace par « demain a 12h30 ».

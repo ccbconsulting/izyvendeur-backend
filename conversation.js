@@ -19,6 +19,7 @@ const db = require("./db");
 const sessionsPersistantes = require("./sessionsPersistantes");
 const sh = require("./shared");
 const paiementsLib = require("./paiements"); // Etape 88 : paiement mixte
+const cuisineLib = require("./cuisine"); // Etape 104 : cuisine a la commande
 const { formatFcfa, piocheParmi, parseAffirmative, parseNegative, parseWantsSomethingElse } = sh;
 
 // Sentinelle "stock illimite" (voir virtualStock ci-dessous) : un article marche "Stock illimite" depuis
@@ -178,6 +179,8 @@ function createCatalogEngine(merchantKey, options) {
   const grosActif = (options && typeof options.venteGrosActive === "function") ? options.venteGrosActive : () => false;
   // Etape 84 : true si le super-administrateur a debloque le volet « Enseigne » (reseau de magasins) pour ce marchand (fournie par server.js).
   const enseigneActive = (options && typeof options.enseigneActive === "function") ? options.enseigneActive : () => false;
+  // Etape 104 : true si le super-administrateur a debloque l'option « Cuisine a la commande » pour ce marchand (fournie par server.js, lue en direct).
+  const cuisineActive = (options && typeof options.cuisineActive === "function") ? options.cuisineActive : () => false;
   // `options.envoyerImage(destinataire, url, legende)` envoie une photo d'article via WhatsApp (voir
   // storage.js pour l'hebergement, server.js pour l'appel a l'API Graph). No-op si non fourni (compatible
   // avec d'anciens appels/tests qui ne passent pas cette option).
@@ -305,7 +308,9 @@ function createCatalogEngine(merchantKey, options) {
       // une variante alternative (rupture de stock) - meme principe que pretPourChoix ci-dessus, pour que
       // server.js puisse proposer une liste cliquable de couleurs/tailles en plus du texte libre existant.
       // Forme : { type: "couleur"|"taille"|"variante", options: [...] } (voir processMessage plus bas).
-      pendingChoice: null
+      pendingChoice: null,
+      // Etape 104 (cuisine a la commande) : { jour: "today"|"tomorrow", date, heure, estimee } une fois le jour/l'heure choisis.
+      cuisine: null
     };
   }
 
@@ -649,6 +654,12 @@ function createCatalogEngine(merchantKey, options) {
     if (porte) return porte;
     retarifer(session);
     if (ensOperationnel()) return ensDemarrerRetrait(session); // Etape 84 : un client d'enseigne retire toujours en magasin, sur creneau
+    if (cuisineADemander(session)) return cuisineDemarrer(session); // Etape 104 : jour (aujourd'hui / demain) et heure avant la livraison
+    return finaliserPanierSuite(session);
+  }
+
+  // Suite habituelle du panier finalise : question livraison / retrait si configuree, sinon adresse de livraison.
+  function finaliserPanierSuite(session) {
     if (retraitConfigure()) {
       session.stage = "awaiting_mode_livraison";
       session.pendingChoice = { type: "mode_livraison", options: ["Livraison", "Retrait en boutique"] };
@@ -695,17 +706,168 @@ function createCatalogEngine(merchantKey, options) {
   // pour qu'aucune erreur de virgule flottante (0.1 + 0.2) ne fausse un stock. Sans effet sur les nombres entiers.
   function arrondi3(x) { return Math.round(Number(x) * 1000) / 1000; }
 
+  // ---------------- Etape 104 : Cuisine a la commande ----------------
+  // Option payante (super-administrateur seul, voir cuisine.js). Tout ce bloc est inerte tant que l'option est fermee : estPlat() vaut alors false.
+  function estPlat(p) { return !!p && p.aLaCommande === true && cuisineActive() === true; }
+  function cuisineReglages() { return cuisineLib.reglagesDe(state && state.settings); }
+  function cuisineCtx() {
+    const pt = cuisineLib.pointTemporel(maintenant(), (state && state.settings && state.settings.fuseau) || cuisineLib.FUSEAU_PAR_DEFAUT);
+    return { date: pt.date, minutes: pt.minutes, jourSemaine: pt.jourSemaine, reglages: cuisineReglages() };
+  }
+  // Portions deja prises pour un plat a une date : commandes WhatsApp du jour de service (hors annulees) + ventes de caisse du jour.
+  function cuisinePortionsPrises(productId, date) {
+    const fuseau = (state && state.settings && state.settings.fuseau) || cuisineLib.FUSEAU_PAR_DEFAUT;
+    let somme = 0;
+    state.orders.forEach((o) => {
+      if (o.source === "simulateur" || o.statut === "Annulée") return;
+      let jour = o.cuisine && o.cuisine.date ? o.cuisine.date : null;
+      if (!jour && o.source === "pos" && o.dateISO) jour = cuisineLib.pointTemporel(o.dateISO, fuseau).date;
+      if (jour !== date) return;
+      (o.items || []).forEach((it) => { if (it.productId === productId) somme += Number(it.quantite) || 0; });
+    });
+    return somme;
+  }
+  function cuisineDispoAujourdhui(p) {
+    return cuisineLib.disponibilitePlat(p, "today", Object.assign({}, cuisineCtx(), { reserve: (d) => cuisinePortionsPrises(p.id, d) }));
+  }
+  function cuisineLignesPlats(session) {
+    return (session.cart || []).map((it) => ({ it, p: state.catalog.filter((x) => x.id === it.productId)[0] })).filter((x) => estPlat(x.p));
+  }
+  function cuisineDelaiMax(session) { return cuisineLignesPlats(session).reduce((m, x) => Math.max(m, Number(x.p.delaiPrepMin) || 0), 0); }
+  function cuisineADemander(session) { return cuisineActive() === true && !session.cuisine && cuisineLignesPlats(session).length > 0; }
+  const cuisineH = (minutes) => cuisineLib.libelleHeure(cuisineLib.enHHMM(minutes)); // « 12h30 »
+  const cuisineHEn = (minutes) => cuisineLib.libelleHeure(cuisineLib.enHHMM(minutes), "en"); // « 12:30 »
+  function cuisineMessageAuDela(session) {
+    const n = cuisineReglages().numeroAppel;
+    return sh.t(session,
+      "Je ne peux enregistrer que les commandes pour aujourd'hui ou pour demain. Pour une autre date, merci d'appeler directement " + (n ? "le " + n : "le restaurant") + " : nous conviendrons ensemble de la date et de la disponibilité.",
+      "I can only take orders for today or tomorrow. For any other date, please call " + (n ? n : "the restaurant") + " directly so we can agree on the date and availability.");
+  }
+  // Faisabilite d'une commande pour AUJOURD'HUI : heure de preparation estimee avant la fermeture ET portions suffisantes pour chaque plat.
+  function cuisineAujourdhui(session) {
+    const ctx = cuisineCtx();
+    const est = cuisineLib.estimerAujourdhui(ctx, cuisineDelaiMax(session));
+    if (!est.possible) return { ok: false, raison: "ferme", ctx };
+    const groupes = {};
+    cuisineLignesPlats(session).forEach((x) => { const g = groupes[x.p.id] || (groupes[x.p.id] = { p: x.p, qte: 0 }); g.qte += Number(x.it.quantite) || 0; });
+    const manques = Object.keys(groupes).map((k) => groupes[k]).filter((g) => cuisineDispoAujourdhui(g.p) < g.qte).map((g) => g.p.nom);
+    if (manques.length) return { ok: false, raison: "portions", manques, ctx };
+    return { ok: true, minutes: est.minutes, ctx };
+  }
+  function cuisineQuestionJour(session, a) {
+    const en = sh.langueSession(session) === "en";
+    session.stage = "awaiting_jour_cuisine";
+    session.pendingChoice = { type: "jour_cuisine", options: en ? ["Today", "Tomorrow"] : ["Aujourd'hui", "Demain"] };
+    return sh.t(session,
+      "Pour quand souhaitez-vous votre commande ? Aujourd'hui (prête vers " + cuisineH(a.minutes) + ") ou demain ?",
+      "When would you like your order? Today (ready around " + cuisineHEn(a.minutes) + ") or tomorrow?");
+  }
+  function cuisineQuestionHeure(session, intro) {
+    const ctx = cuisineCtx();
+    const fen = cuisineLib.fenetreDemain(ctx.reglages, cuisineDelaiMax(session));
+    session.cuisine = { jour: "tomorrow", date: cuisineLib.jourSuivant(ctx.date), heure: null, estimee: false };
+    session.stage = "awaiting_heure_cuisine";
+    session.pendingChoice = null;
+    return (intro || "") + sh.t(session,
+      "À quelle heure souhaitez-vous votre commande demain ? Nous préparons entre " + cuisineH(fen.debut) + " et " + cuisineH(fen.fin) + " (exemple : 12h30).",
+      "What time would you like your order tomorrow? We prepare between " + cuisineHEn(fen.debut) + " and " + cuisineHEn(fen.fin) + " (e.g. 12:30).");
+  }
+  // Debut du parcours : question du jour, ou directement l'heure de demain quand aujourd'hui n'est plus possible.
+  function cuisineDemarrer(session) {
+    session.cuisine = null;
+    const a = cuisineAujourdhui(session);
+    if (a.ok) return cuisineQuestionJour(session, a);
+    const fermetureMin = cuisineLib.enMinutes(a.ctx.reglages.fermeture);
+    const fermeture = sh.langueSession(session) === "en" ? cuisineHEn(fermetureMin) : cuisineH(fermetureMin);
+    const raison = a.raison === "portions"
+      ? sh.t(session, "Pour aujourd'hui, il n'y a plus assez de : " + a.manques.join(", ") + ".", "For today, we don't have enough of: " + a.manques.join(", ") + ".")
+      : sh.t(session, "Il n'est plus possible de préparer votre commande pour aujourd'hui avant la fermeture (" + fermeture + ").", "We can no longer prepare your order for today before closing time (" + fermeture + ").");
+    return cuisineQuestionHeure(session, raison + " " + sh.t(session, "Je vous propose de la prévoir pour demain. (Pour modifier votre panier, écrivez « panier ».)", "I suggest scheduling it for tomorrow. (To change your cart, write \"cart\".)") + "\n\n");
+  }
+  function cuisineTerminer(session, intro) {
+    session.pendingChoice = null;
+    session.stage = "idle";
+    return intro + "\n\n" + finaliserPanierSuite(session);
+  }
+  // Reponses du client aux deux questions (stages awaiting_jour_cuisine / awaiting_heure_cuisine).
+  function cuisineRepondre(session, text, trace) {
+    const ctx = cuisineCtx();
+    trace.entites = { "Réponse client": text };
+    if (/\b(panier|cart|basket)\b/i.test(text)) {
+      session.stage = "idle"; session.cuisine = null; session.pendingChoice = null;
+      trace.action = "Client revient à son panier pendant le choix du jour";
+      logTrace(session, trace);
+      return afficherPanier(session);
+    }
+    const jour = cuisineLib.analyserJour(text, ctx);
+    if (jour === "beyond") {
+      trace.action = "Commande demandée au-delà de demain — le client est invité à appeler";
+      logTrace(session, trace);
+      const suite = session.stage === "awaiting_heure_cuisine" ? cuisineQuestionHeure(session, "") : cuisineQuestionJour(session, cuisineAujourdhui(session).ok ? cuisineAujourdhui(session) : { minutes: ctx.minutes });
+      return cuisineMessageAuDela(session) + "\n\n" + suite;
+    }
+    const delai = cuisineDelaiMax(session);
+    const fen = cuisineLib.fenetreDemain(ctx.reglages, delai);
+    const valideDemain = (min) => min !== null && min >= fen.debut && min <= fen.fin;
+    if (session.stage === "awaiting_jour_cuisine") {
+      if (jour === "today") {
+        const a = cuisineAujourdhui(session);
+        if (!a.ok) { trace.action = "Aujourd'hui impossible — proposition pour demain"; logTrace(session, trace); return cuisineDemarrer(session); }
+        session.cuisine = { jour: "today", date: ctx.date, heure: cuisineLib.enHHMM(a.minutes), estimee: true };
+        trace.action = "Client choisit aujourd'hui — prête vers " + session.cuisine.heure;
+        logTrace(session, trace);
+        return cuisineTerminer(session, sh.t(session, "C'est noté : commande pour aujourd'hui, prête vers " + cuisineH(a.minutes) + ".", "Noted: order for today, ready around " + cuisineHEn(a.minutes) + "."));
+      }
+      if (jour === "tomorrow") {
+        const min = cuisineLib.analyserHeure(text);
+        if (valideDemain(min)) {
+          session.cuisine = { jour: "tomorrow", date: cuisineLib.jourSuivant(ctx.date), heure: cuisineLib.enHHMM(min), estimee: false };
+          trace.action = "Client choisit demain à " + session.cuisine.heure;
+          logTrace(session, trace);
+          return cuisineTerminer(session, sh.t(session, "C'est noté : commande pour demain à " + cuisineH(min) + ".", "Noted: order for tomorrow at " + cuisineHEn(min) + "."));
+        }
+        trace.action = "Client choisit demain — heure demandée";
+        logTrace(session, trace);
+        return cuisineQuestionHeure(session, "");
+      }
+      trace.action = "Choix du jour non compris — nouvelle demande";
+      logTrace(session, trace);
+      const a2 = cuisineAujourdhui(session);
+      return sh.t(session, "Je n'ai pas bien compris. ", "I didn't quite catch that. ") + (a2.ok ? cuisineQuestionJour(session, a2) : cuisineDemarrer(session));
+    }
+    // awaiting_heure_cuisine
+    if (jour === "today") { trace.action = "Client évoque aujourd'hui pendant le choix de l'heure — retour à la question du jour"; logTrace(session, trace); return cuisineDemarrer(session); }
+    const min = cuisineLib.analyserHeure(text);
+    if (min === null) {
+      trace.action = "Heure non comprise — nouvelle demande";
+      logTrace(session, trace);
+      return cuisineQuestionHeure(session, sh.t(session, "Je n'ai pas compris l'heure. ", "I didn't catch the time. "));
+    }
+    if (!valideDemain(min)) {
+      trace.action = "Heure hors des horaires de préparation — nouvelle demande";
+      logTrace(session, trace);
+      return cuisineQuestionHeure(session, sh.t(session, "Cette heure n'est pas possible. ", "That time isn't possible. "));
+    }
+    session.cuisine = { jour: "tomorrow", date: cuisineLib.jourSuivant(ctx.date), heure: cuisineLib.enHHMM(min), estimee: false };
+    trace.action = "Client choisit l'heure de demain : " + session.cuisine.heure;
+    logTrace(session, trace);
+    return cuisineTerminer(session, sh.t(session, "C'est noté : commande pour demain à " + cuisineH(min) + ".", "Noted: order for tomorrow at " + cuisineHEn(min) + "."));
+  }
+  function serviceDeCommande(order, langue) { return order && order.cuisine ? cuisineLib.libelleService(order.cuisine, langue) : ""; }
+
   function virtualStock(productId, variant) {
     const p = state.catalog.filter((x) => x.id === productId)[0];
-    if (p && p.stockIllimite) return STOCK_ILLIMITE_SENTINELLE;
+    if (p && (p.stockIllimite || estPlat(p))) return STOCK_ILLIMITE_SENTINELLE; // Etape 104 : un plat a la commande n'a pas de stock
     return Math.max(0, arrondi3(variant.stockReel - reservedQty(productId, variant.couleur, variant.taille)));
   }
 
   // Etape 87 : le robot WhatsApp ne vend que des quantites ENTIERES - pour un article « vente decimale » (stock 2.5), il ne voit que la partie entiere.
-  function virtualStockBot(productId, variant) {
+  function virtualStockBot(productId, variant, session) {
     if (variant && variant.prixADefinir === true) return 0; // Etape 102 : jamais propose par le bot tant que le prix n'est pas defini
     const v = virtualStock(productId, variant);
     const p = state.catalog.filter((x) => x.id === productId)[0];
+    // Etape 104 : un plat a la commande est toujours commandable pour demain ; pour aujourd'hui, ce sont les portions du jour qui comptent.
+    if (estPlat(p)) return session && session.cuisine && session.cuisine.jour === "today" ? cuisineDispoAujourdhui(p) : cuisineLib.SENTINELLE;
     return p && p.venteDecimale === true && !p.stockIllimite ? Math.floor(v) : v;
   }
 
@@ -870,6 +1032,7 @@ function createCatalogEngine(merchantKey, options) {
       order.economieGros = items.reduce((sm, x) => sm + (x.prixDetail !== undefined ? (x.prixDetail - x.prixUnitaire) * x.quantite : 0), 0);
     }
     ensMarquerCommande(order, sess); // Etape 84 : magasin, creneau, espace de preparation
+    if (sess.cuisine && sess.cuisine.date && cuisineActive()) order.cuisine = { jour: sess.cuisine.jour, date: sess.cuisine.date, heure: sess.cuisine.heure || null, estimee: sess.cuisine.estimee === true }; // Etape 104
     state.orders.push(order);
     saveState();
     return order;
@@ -912,6 +1075,7 @@ function createCatalogEngine(merchantKey, options) {
       // Etape 87 : les quantites deja RETOURNEES en caisse (order.retours) ont deja ete remises en stock : on ne les compte pas deux fois.
       const qty = arrondi3((it.quantite || 1) - quantiteRetourneeLigne(order, idx));
       if (qty <= 0) return;
+      if (estPlat(state.catalog.filter((x) => x.id === it.productId)[0])) return; // Etape 104 : un plat a la commande n'a pas de stock a decompter
       const stockAvantStatut = variant.stockReel;
       if (newStatus === "Livrée" && oldStatus !== "Livrée") variant.stockReel = Math.max(0, arrondi3(variant.stockReel - qty));
       if (oldStatus === "Livrée" && newStatus !== "Livrée") variant.stockReel = arrondi3(variant.stockReel + qty);
@@ -1164,7 +1328,7 @@ function createCatalogEngine(merchantKey, options) {
       if (!d) { ignores.push((l.produit || l.productId) + sh.t(session, " (n'existe plus)", " (no longer sold)")); return; }
       const nom = joindreVariante(" ", d.p.nom, d.v.couleur, d.v.taille);
       if (mg && enseigne.enRupture(mg, d.p.id)) { ignores.push(nom + sh.t(session, " (indisponible dans ce magasin)", " (not available in this store)")); return; }
-      const virt = virtualStockBot(d.p.id, d.v);
+      const virt = virtualStockBot(d.p.id, d.v, session);
       const existant = session.cart.filter((it) => it.productId === d.p.id && it.couleur === d.v.couleur && it.taille === d.v.taille)[0];
       const deja = existant ? existant.quantite : 0;
       const voulue = Math.max(1, Number(l.quantite) || 1);
@@ -1769,8 +1933,8 @@ function createCatalogEngine(merchantKey, options) {
   function recapitulatifCommande(session, order, introFr, introEn) {
     const libelle = sh.t(session, session.modeLivraison === "retrait" ? "Retrait" : "Livraison", session.modeLivraison === "retrait" ? "Pickup" : "Delivery");
     return sh.t(session,
-      introFr + " (" + orderRef(order) + ") :\n" + describeItems(order.items) + "\nTotal : " + formatFcfa(order.prix) + "\nTél : " + (order.telephone || "—") + "\n" + libelle + " : " + (order.adresse || "—") + "\n\nConfirmez-vous cette commande ? (oui / non / modifier)",
-      introEn + " (" + orderRef(order) + "):\n" + describeItems(order.items) + "\nTotal: " + formatFcfa(order.prix) + "\nPhone: " + (order.telephone || "—") + "\n" + libelle + ": " + (order.adresse || "—") + "\n\nDo you confirm this order? (yes / no / edit)"
+      introFr + " (" + orderRef(order) + ") :\n" + describeItems(order.items) + "\nTotal : " + formatFcfa(order.prix) + "\nTél : " + (order.telephone || "—") + "\n" + libelle + " : " + (order.adresse || "—") + (order.cuisine ? "\nPour : " + serviceDeCommande(order, "fr") : "") + "\n\nConfirmez-vous cette commande ? (oui / non / modifier)",
+      introEn + " (" + orderRef(order) + "):\n" + describeItems(order.items) + "\nTotal: " + formatFcfa(order.prix) + "\nPhone: " + (order.telephone || "—") + "\n" + libelle + ": " + (order.adresse || "—") + (order.cuisine ? "\nFor: " + serviceDeCommande(order, "en") : "") + "\n\nDo you confirm this order? (yes / no / edit)"
     );
   }
 
@@ -1979,7 +2143,7 @@ function createCatalogEngine(merchantKey, options) {
       }
       const product0 = state.catalog.filter((p) => p.id === session.productId)[0];
       const variant0 = product0 ? product0.variantes.filter((v) => v.couleur === session.couleur && v.taille === session.taille)[0] : null;
-      const virt0 = variant0 ? virtualStockBot(product0.id, variant0) : 0;
+      const virt0 = variant0 ? virtualStockBot(product0.id, variant0, session) : 0;
       const qty = parseQuantity(text);
       trace.entites = { "Quantité demandée": qty != null ? qty : "—", "Stock virtuel disponible": virt0 };
       if (qty == null || qty < 1) {
@@ -2116,6 +2280,8 @@ function createCatalogEngine(merchantKey, options) {
       logTrace(session, trace);
       return sh.t(session, "Je n'ai pas compris. ", "I didn't quite understand. ") + afficherPanierTexte(session, session.cart);
     }
+
+    if (session.stage === "awaiting_jour_cuisine" || session.stage === "awaiting_heure_cuisine") return cuisineRepondre(session, text, trace); // Etape 104
 
     if (session.stage === "awaiting_mode_livraison") {
       trace.entites = { "Réponse client": text };
@@ -2326,7 +2492,7 @@ function createCatalogEngine(merchantKey, options) {
           describeItems(pendingOrder.items),
           formatFcfa(pendingOrder.prix),
           pendingOrder.telephone || session.fromPhone || "—",
-          pendingOrder.adresse || "—"
+          (pendingOrder.adresse || "—") + (pendingOrder.cuisine ? " | Pour : " + serviceDeCommande(pendingOrder, "fr") : "")
         ], pendingOrder.magasinId ? { numeros: ensNumerosAlerteMagasin(pendingOrder) } : undefined).catch((erreur) =>
           console.error("[" + merchantKey + "] Echec de la notification marchand (commande confirmée) :", erreur)
         );
@@ -2341,7 +2507,9 @@ function createCatalogEngine(merchantKey, options) {
         const rappelSuivi = sh.t(session,
           "\n\nSuivez votre commande à tout moment : écrivez « Ma commande ».",
           "\n\nTrack your order anytime: write \"My order\".");
-        const replyEns = (pendingOrder.magasinId ? ensApresConfirmation(pendingOrder, session, reply) : reply) + rappelSuivi; // Etape 84 + 85
+        // Etape 104 : rappel du jour et de l'heure prevus (cuisine a la commande), dans la langue du client.
+        const rappelService = pendingOrder.cuisine ? sh.t(session, "\n\nVotre commande est prévue : " + serviceDeCommande(pendingOrder, "fr") + ".", "\n\nYour order is scheduled for: " + serviceDeCommande(pendingOrder, "en") + ".") : "";
+        const replyEns = (pendingOrder.magasinId ? ensApresConfirmation(pendingOrder, session, reply) : reply) + rappelService + rappelSuivi; // Etape 84 + 85 + 104
         logTrace(session, trace);
         return replyEns;
       }
@@ -2465,7 +2633,7 @@ function createCatalogEngine(merchantKey, options) {
     if (!couleur && !taille && availableColors.length > 1) {
       // Deux etapes aujourd'hui seulement si au moins une couleur a plusieurs tailles (sinon la taille est retenue d'office).
       const aDeuxDimensions = availableColors.some((c) => product.variantes.filter((v) => v.couleur === c && joindreVariante(" ", v.taille) !== "").length > 1);
-      const disponibles = product.variantes.filter((v) => virtualStockBot(product.id, v) > 0 && joindreVariante(" ", v.couleur, v.taille) !== "");
+      const disponibles = product.variantes.filter((v) => virtualStockBot(product.id, v, session) > 0 && joindreVariante(" ", v.couleur, v.taille) !== "");
       const libellesDistincts = disponibles.map((v) => joindreVariante(" ", v.couleur, v.taille)).filter((l, i, a) => a.indexOf(l) === i);
       if (aDeuxDimensions && libellesDistincts.length >= 2 && libellesDistincts.length <= LIGNES_MAX_VARIANTE_UNIQUE && libellesDistincts.length === disponibles.length) {
         trace.action = "Précision demandée : quelle option (couleur et taille en une seule liste) ?";
@@ -2520,17 +2688,17 @@ function createCatalogEngine(merchantKey, options) {
       );
     }
 
-    const virt = virtualStockBot(product.id, variant);
+    const virt = virtualStockBot(product.id, variant, session);
     trace.verification = product.nom + " / " + variant.couleur + " / " + variant.taille + " → " + virt + " disponible(s) (stock réel " + variant.stockReel + ")";
 
     if (virt <= 0) {
-      const alternatives = product.variantes.filter((v) => virtualStockBot(product.id, v) > 0);
+      const alternatives = product.variantes.filter((v) => virtualStockBot(product.id, v, session) > 0);
       trace.action = "Rupture détectée — alternatives proposées";
       session.couleur = null; session.taille = null;
       logTrace(session, trace);
       if (alternatives.length) {
         session.pendingChoice = { type: "variante", options: alternatives.map((v) => ({ couleur: v.couleur, taille: v.taille })) };
-        const alt = alternatives.map((v) => joindreVariante(" ", v.couleur, v.taille) + " (" + virtualStockBot(product.id, v) + ")").join(", ");
+        const alt = alternatives.map((v) => joindreVariante(" ", v.couleur, v.taille) + " (" + virtualStockBot(product.id, v, session) + ")").join(", ");
         return sh.t(session,
           "Désolée, " + joindreVariante(" ", product.nom, variant.couleur, variant.taille) + " est en rupture 😕. Il me reste : " + alt + ". Lequel voulez-vous ?",
           "Sorry, " + joindreVariante(" ", product.nom, variant.couleur, variant.taille) + " is out of stock 😕. I still have: " + alt + ". Which one would you like?"
@@ -2563,8 +2731,8 @@ function createCatalogEngine(merchantKey, options) {
     // Article "Stock illimité" : virt vaut la sentinelle interne (999999, voir virtualStock) qui ne doit
     // JAMAIS apparaitre telle quelle dans un message envoye au client - on omet simplement la mention du
     // nombre de pieces en stock plutot que d'afficher ce chiffre absurde.
-    const mentionStock = product.stockIllimite ? "" : (" (" + virt + " pièce(s) en stock)");
-    const mentionStockEn = product.stockIllimite ? "" : (" (" + virt + " piece(s) in stock)");
+    const mentionStock = (product.stockIllimite || estPlat(product)) ? "" : (" (" + virt + " pièce(s) en stock)");
+    const mentionStockEn = (product.stockIllimite || estPlat(product)) ? "" : (" (" + virt + " piece(s) in stock)");
     return ouverture(session, OUVERTURES_DISPO, OUVERTURES_DISPO_EN) + sh.t(session,
       " il est disponible ✅ " + joindreVariante(" ", product.nom, variant.couleur, variant.taille) + " — " + formatFcfa(variant.prix) + " l'unité" + mentionStock + ". Combien de pièces souhaitez-vous ?",
       " it's available ✅ " + joindreVariante(" ", product.nom, variant.couleur, variant.taille) + " — " + formatFcfa(variant.prix) + " each" + mentionStockEn + ". How many would you like?"
@@ -3084,7 +3252,7 @@ function createCatalogEngine(merchantKey, options) {
     return state.listeAttenteReassort.map((e) => {
       const p = state.catalog.filter((x) => x.id === e.productId)[0];
       let stockActuel = null;
-      if (p) stockActuel = p.stockIllimite ? null : p.variantes.reduce((somme, v) => somme + Math.max(0, virtualStock(p.id, v)), 0);
+      if (p) stockActuel = (p.stockIllimite || estPlat(p)) ? null : p.variantes.reduce((somme, v) => somme + Math.max(0, virtualStock(p.id, v)), 0);
       return Object.assign({}, e, { produit: p ? p.nom : e.produit, articleExiste: !!p, stockActuel, stockIllimite: !!(p && p.stockIllimite) });
     });
   }
@@ -3142,8 +3310,67 @@ function createCatalogEngine(merchantKey, options) {
     if (!state) return [];
     return state.catalog.map((p) => ({
       ...p,
+      platCuisine: estPlat(p) ? true : undefined, // Etape 104 : indicateur calcule (jamais enregistre) - le stock n'a pas de sens pour ce plat
       variantes: p.variantes.map((v) => ({ ...v, stockVirtuel: virtualStock(p.id, v) }))
     }));
+  }
+
+  // ---------------- Etape 104 : API pour server.js (cuisine a la commande) ----------------
+  function cuisineVue() {
+    const ctx = cuisineCtx();
+    return {
+      reglages: ctx.reglages,
+      aujourdhui: ctx.date,
+      heureLocale: cuisineLib.enHHMM(ctx.minutes),
+      plats: state.catalog.map((p) => ({
+        id: p.id, nom: p.nom, cat: p.cat || "",
+        prixMin: Math.min.apply(null, (p.variantes || []).map((v) => Number(v.prix) || 0).concat([Infinity])),
+        aLaCommande: p.aLaCommande === true,
+        delaiPrepMin: Number(p.delaiPrepMin) || 0,
+        portions: cuisineLib.portionsAnnoncees(p, ctx.date),
+        prises: cuisinePortionsPrises(p.id, ctx.date),
+        indisponible: p.indispoJour === ctx.date
+      }))
+    };
+  }
+  function cuisineDefinirReglages(entree) {
+    if (!state) return { erreur: "Marchand non initialisé." };
+    const v = cuisineLib.validerReglages(entree, state.settings && state.settings.cuisine);
+    if (v.erreur) return v;
+    state.settings = Object.assign({}, state.settings, { cuisine: v.reglages });
+    saveState();
+    return cuisineVue();
+  }
+  // liste : [{ id, aLaCommande, delaiPrepMin }] - un plat retire de la cuisine a la commande reprend son stock habituel.
+  function cuisineDefinirPlats(liste) {
+    if (!state || !Array.isArray(liste)) return { erreur: "Liste invalide." };
+    liste.forEach((e) => {
+      const p = e && state.catalog.filter((x) => x.id === e.id)[0];
+      if (!p) return;
+      const net = cuisineLib.nettoyerChampsPlat(e);
+      if (net.aLaCommande) p.aLaCommande = true; else { delete p.aLaCommande; delete p.portionsJour; delete p.indispoJour; }
+      p.delaiPrepMin = net.delaiPrepMin;
+    });
+    saveState();
+    return cuisineVue();
+  }
+  // « J'en ai aujourd'hui » (portions) ou « Indisponible aujourd'hui » : porte la date du jour, donc remis a zero a minuit.
+  function cuisineDefinirJour(entree) {
+    if (!state) return { erreur: "Marchand non initialisé." };
+    const e = entree || {};
+    const p = state.catalog.filter((x) => x.id === e.id)[0];
+    if (!p) return { erreur: "Article introuvable." };
+    if (p.aLaCommande !== true) return { erreur: "Cet article n'est pas un plat à la commande." };
+    const date = cuisineCtx().date;
+    if (e.indisponible === true) { p.indispoJour = date; delete p.portionsJour; }
+    else if (e.portions === null || e.portions === "") { delete p.portionsJour; if (e.indisponible === false) delete p.indispoJour; }
+    else if (e.portions !== undefined) {
+      const n = Number(e.portions);
+      if (!Number.isInteger(n) || n < 0 || n > 9999) return { erreur: "Le nombre de portions doit être un entier de 0 à 9999." };
+      p.portionsJour = { date, qty: n }; delete p.indispoJour;
+    } else if (e.indisponible === false) delete p.indispoJour;
+    saveState();
+    return cuisineVue();
   }
 
   function getSettings() {
@@ -3232,6 +3459,7 @@ function createCatalogEngine(merchantKey, options) {
       ? (conf.messageEn && conf.messageEn.trim()) || NOTIF_STATUT_DEFAUT[cle].en
       : (conf.message && conf.message.trim()) || NOTIF_STATUT_DEFAUT[cle].fr;
     texte = texte.split("{ref}").join(ref);
+    texte = texte.split("{service}").join(serviceDeCommande(order, langue)); // Etape 104 : « demain à 12h30 » (vide hors cuisine a la commande)
     if (newStatus === "Annulée" && order.raisonAnnulation) {
       texte += langue === "en" ? "\nReason: " + order.raisonAnnulation : "\nRaison : " + order.raisonAnnulation;
     }
@@ -3707,7 +3935,7 @@ function createCatalogEngine(merchantKey, options) {
     const modeRetour = montantRetour - reductionCreance > 0 || !order.creance ? modeRemboursement : "credit";
     detail.forEach((d) => {
       const v = findVariant(d.productId, d.couleur, d.taille);
-      if (v) { const avantRetour = v.stockReel; v.stockReel = arrondi3(v.stockReel + d.quantite); noterMouvement(d.productId, v, "retour", avantRetour); } else d.sansRemiseEnStock = true; // article supprime du catalogue depuis la vente
+      if (v && estPlat(state.catalog.filter((x) => x.id === d.productId)[0])) { /* Etape 104 : pas de stock a remettre pour un plat a la commande */ } else if (v) { const avantRetour = v.stockReel; v.stockReel = arrondi3(v.stockReel + d.quantite); noterMouvement(d.productId, v, "retour", avantRetour); } else d.sansRemiseEnStock = true; // article supprime du catalogue depuis la vente
     });
     if (reductionCreance > 0) order.creance.reduit = (Number(order.creance.reduit) || 0) + reductionCreance;
     const retour = {
@@ -3898,7 +4126,7 @@ function createCatalogEngine(merchantKey, options) {
       const cle = p.id + "|" + v.couleur + "|" + v.taille;
       demandees[cle] = arrondi3((demandees[cle] || 0) + q);
       const dispo = virtualStock(p.id, v);
-      if (!p.stockIllimite && quantiteEngagee(p.id, v.couleur, v.taille) + demandees[cle] > dispo) {
+      if (!p.stockIllimite && !estPlat(p) && quantiteEngagee(p.id, v.couleur, v.taille) + demandees[cle] > dispo) {
         return { erreur: "Stock insuffisant pour \"" + p.nom + "\" : " + Math.max(0, arrondi3(dispo - quantiteEngagee(p.id, v.couleur, v.taille))) + " encore disponible(s) (hors commandes déjà en cours sur les tables)." };
       }
       prets.push({ productId: p.id, couleur: v.couleur, taille: v.taille, quantite: q, note: (aj.note || "").toString().trim().slice(0, 60) });
@@ -4233,7 +4461,7 @@ function createCatalogEngine(merchantKey, options) {
   // ---------------- Etape 100 : journal des mouvements de stock ----------------
   // A appeler APRES avoir modifie v.stockReel ; `stockAvant` = valeur avant la modification. Le mouvement enregistre est le CHANGEMENT REEL (apres arrondi / plancher a 0).
   function noterMouvementP(p, v, type, stockAvant, stockApres) {
-    if (!state || !p || p.stockIllimite) return;
+    if (!state || !p || p.stockIllimite || estPlat(p)) return;
     const delta = arrondi3((stockApres === undefined ? Number(v.stockReel) || 0 : stockApres) - (Number(stockAvant) || 0));
     if (!delta) return;
     state.mouvements = mouvementsLib.assurer(state.mouvements);
@@ -4247,7 +4475,7 @@ function createCatalogEngine(merchantKey, options) {
   function variantesPourRapport() {
     const l = [];
     (state ? state.catalog : []).forEach((p) => {
-      if (p.stockIllimite) return;
+      if (p.stockIllimite || estPlat(p)) return;
       (p.variantes || []).forEach((v) => l.push({ cle: mouvementsLib.cle(p.id, v.couleur, v.taille), nom: p.nom, reference: p.reference || "", categorie: p.cat || "", couleur: v.couleur || "", taille: v.taille || "", unite: p.unite || "", stock: Number(v.stockReel) || 0, prixAchat: v.prixAchat, prix: v.prix }));
     });
     return l;
@@ -4513,6 +4741,7 @@ function createCatalogEngine(merchantKey, options) {
     getCatalog,
     getSettings,
     updateSettings,
+    cuisineVue, cuisineDefinirReglages, cuisineDefinirPlats, cuisineDefinirJour, // Etape 104
     updateCatalog,
     ajouterPhotoProduit,
     supprimerPhotoProduit,

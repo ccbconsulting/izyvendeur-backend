@@ -31,6 +31,7 @@ const rapportCaisse = require("./rapportCaisse");
 const transferts = require("./transferts"); // Etape 95
 const mouvementsLib = require("./mouvements"); // Etape 100-101
 const remisesLib = require("./remises");
+const cuisineLib = require("./cuisine"); // Etape 104 : cuisine a la commande
 const { creerMoteurFacturation, METHODES: METHODES_PAIEMENT, CATEGORIES_DEPENSE } = require("./facturation");
 const cryptoUtil = require("./crypto-util");
 const { clientIp } = require("./clientip");
@@ -440,6 +441,8 @@ function creerOptionsEngine(merchantKey) {
     venteGrosActive: () => { const e = engines[merchantKey]; return !!(e && e.merchant && e.merchant.optionVenteGros === true); },
     // Etape 84 : volet « Enseigne » (reseau de magasins), debloque par le seul super-administrateur.
     enseigneActive: () => { const e = engines[merchantKey]; return !!(e && e.merchant && e.merchant.optionEnseigne === true); },
+    // Etape 104 : option payante « Cuisine a la commande » (restaurant : jour, heure, delais, portions), debloquee par le seul super-administrateur.
+    cuisineActive: () => { const e = engines[merchantKey]; return !!(e && e.merchant && e.merchant.optionCuisineCommande === true); },
     // Etape 80 : nombre de photos de chambre / de service envoyees automatiquement (1 = photo de couverture, 3 = toutes) -
     // reglage du SEUL super-administrateur (chaque photo est un message WhatsApp facture). Defaut 1.
     nbPhotosAuto: () => { const e = engines[merchantKey]; return e && e.merchant && e.merchant.nbPhotosAuto === 3 ? 3 : 1; },
@@ -1048,6 +1051,9 @@ const LIBELLES_ACTIONS_AUDIT = {
   "PUT /api/marchands/:id/infos": "infos_marchand_modifiees",
   "DELETE /api/marchands/:id": "marchand_supprime",
   "PUT /api/:id/catalogue": "catalogue_modifie",
+  "PUT /api/:id/cuisine/reglages": "cuisine_reglages_modifies",
+  "PUT /api/:id/cuisine/plats": "cuisine_plats_modifies",
+  "PUT /api/:id/cuisine/aujourdhui": "cuisine_jour_modifie",
   "POST /api/:id/pos/vente": "vente_caisse",
   "POST /api/:id/pos/regularisation": "vente_caisse_regularisation_creee", // Etape 93
   "POST /api/:id/points": "point_vente_cree", // Etape 94
@@ -1581,6 +1587,8 @@ app.get("/api/marchands", protegerAcces, (req, res) => {
     optionClientsCredit: e.merchant.optionClientsCredit === true,
     // Etape 91 : mode hors ligne de la Caisse (superadmin seul) - le marchand n'en voit que l'effet (file d'attente et synchronisation).
     optionHorsLigne: e.merchant.optionHorsLigne === true,
+    // Etape 104 : « Cuisine a la commande » (debloque par le seul super-administrateur ; le marchand n'en voit que le resultat : l'onglet Cuisine).
+    optionCuisineCommande: e.merchant.optionCuisineCommande === true,
     // Etape 94 : points de vente multiples. `pointDe` = id du compte principal (null pour le principal) ; `nbPointsVente` = quota fixe par le seul super-administrateur
     // (le proprietaire le voit en lecture seule), `nbPointsUtilises` = points actifs deja crees.
     pointDe: e.merchant.pointDe || null,
@@ -2273,7 +2281,7 @@ app.put("/api/marchands/:id/options-payantes", protegerAcces, async (req, res) =
   if (req.auth.role !== "superadmin") return res.status(403).json({ erreur: "Réservé au super-administrateur." });
   const entry = engines[req.params.id];
   if (!entry) return res.status(404).json({ erreur: "Marchand inconnu : " + req.params.id });
-  const { optionStockIllimite, optionLienCommande, optionNotificationsStatut, optionFacturationIzyfacture, optionCaissePos, optionVenteGros, optionEnseigne, optionCaisseSeule, optionRestauration, optionClientsCredit, optionHorsLigne, nbNumerosNotification, nbPhotosAuto, optionAlertesWhatsapp, optionRappelsRdv, regroupementMinimumMinutes, nbPointsVente } = req.body || {};
+  const { optionStockIllimite, optionLienCommande, optionNotificationsStatut, optionFacturationIzyfacture, optionCaissePos, optionVenteGros, optionEnseigne, optionCaisseSeule, optionRestauration, optionClientsCredit, optionHorsLigne, optionCuisineCommande, nbNumerosNotification, nbPhotosAuto, optionAlertesWhatsapp, optionRappelsRdv, regroupementMinimumMinutes, nbPointsVente } = req.body || {};
   // Etape 94 : un point de vente secondaire n'a pas d'options propres : elles se reglent sur le compte principal et sont recopiees sur ses points.
   if (entry.merchant.pointDe) return res.status(409).json({ erreur: "Les options d'un point de vente se règlent sur son compte principal (" + entry.merchant.pointDe + "), puis sont appliquées à tous ses points." });
   const patch = {};
@@ -2358,6 +2366,13 @@ app.put("/api/marchands/:id/options-payantes", protegerAcces, async (req, res) =
     }
     patch.optionHorsLigne = optionHorsLigne === true;
   }
+  // Etape 104 : « Cuisine a la commande » (jour/heure de retrait, delai de preparation par plat, portions du jour). Marchand de type catalogue
+  // uniquement ; reserve au super-administrateur (toute la route l'est) : le marchand ne peut ni la voir ni se l'accorder. Retirer l'option
+  // laisse les donnees en place (plats marques, reglages) mais le bot et les ecrans reprennent le fonctionnement habituel.
+  if (optionCuisineCommande !== undefined) {
+    if (optionCuisineCommande === true && (!entry.moteurs || !entry.moteurs.catalogue)) return res.status(409).json({ erreur: "La cuisine à la commande exige un marchand de type catalogue." });
+    patch.optionCuisineCommande = optionCuisineCommande === true;
+  }
   if (patch.optionCaissePos === false && entry.merchant.optionRestauration === true && patch.optionRestauration === undefined) patch.optionRestauration = false;
   if (patch.optionCaissePos === false && entry.merchant.optionClientsCredit === true && patch.optionClientsCredit === undefined) patch.optionClientsCredit = false;
   if (patch.optionCaissePos === false && entry.merchant.optionHorsLigne === true && patch.optionHorsLigne === undefined) patch.optionHorsLigne = false;
@@ -2386,6 +2401,7 @@ app.put("/api/marchands/:id/options-payantes", protegerAcces, async (req, res) =
   entry.merchant.optionRestauration = maj.optionRestauration === true;
   entry.merchant.optionClientsCredit = maj.optionClientsCredit === true;
   entry.merchant.optionHorsLigne = maj.optionHorsLigne === true;
+  entry.merchant.optionCuisineCommande = maj.optionCuisineCommande === true; // Etape 104
   entry.merchant.nbNumerosNotificationSupp = maj.nbNumerosNotificationSupp;
   entry.merchant.nbPhotosAuto = maj.nbPhotosAuto === 3 ? 3 : 1;
   entry.merchant.reglagesNotif = maj.reglagesNotif || null;
@@ -2395,8 +2411,8 @@ app.put("/api/marchands/:id/options-payantes", protegerAcces, async (req, res) =
     const mp = await db.updateMerchantFields(pt.merchant.id, copie);
     if (mp) Object.assign(pt.merchant, copie);
   }
-  console.log(`[${req.params.id}] Options payantes mises à jour par ${req.auth.adminUser} : stock illimité=${maj.optionStockIllimite}, lien de commande=${maj.optionLienCommande}, notifications de statut=${maj.optionNotificationsStatut}, facturation IzyFacture=${maj.optionFacturationIzyfacture}, caisse POS=${maj.optionCaissePos}, vente en gros=${maj.optionVenteGros === true}, enseigne=${maj.optionEnseigne === true}, caisse seule=${maj.optionCaisseSeule === true}, numéros d'alerte supplémentaires=${quotaNumerosSupp(maj)}.`);
-  res.json({ id: req.params.id, nbPointsVente: quotaPointsVente(entry.merchant), nbNumerosNotification: quotaNumerosSupp(maj), optionStockIllimite: maj.optionStockIllimite, optionLienCommande: maj.optionLienCommande, optionNotificationsStatut: maj.optionNotificationsStatut, optionFacturationIzyfacture: maj.optionFacturationIzyfacture, optionCaissePos: maj.optionCaissePos, optionVenteGros: maj.optionVenteGros === true, optionEnseigne: maj.optionEnseigne === true, optionCaisseSeule: maj.optionCaisseSeule === true, optionRestauration: maj.optionRestauration === true, optionClientsCredit: maj.optionClientsCredit === true, optionHorsLigne: maj.optionHorsLigne === true, nbPhotosAuto: maj.nbPhotosAuto === 3 ? 3 : 1, notif: vueReglagesNotif(entry, "superadmin") });
+  console.log(`[${req.params.id}] Options payantes mises à jour par ${req.auth.adminUser} : stock illimité=${maj.optionStockIllimite}, lien de commande=${maj.optionLienCommande}, notifications de statut=${maj.optionNotificationsStatut}, facturation IzyFacture=${maj.optionFacturationIzyfacture}, caisse POS=${maj.optionCaissePos}, vente en gros=${maj.optionVenteGros === true}, enseigne=${maj.optionEnseigne === true}, caisse seule=${maj.optionCaisseSeule === true}, cuisine à la commande=${maj.optionCuisineCommande === true}, numéros d'alerte supplémentaires=${quotaNumerosSupp(maj)}.`);
+  res.json({ id: req.params.id, nbPointsVente: quotaPointsVente(entry.merchant), nbNumerosNotification: quotaNumerosSupp(maj), optionStockIllimite: maj.optionStockIllimite, optionLienCommande: maj.optionLienCommande, optionNotificationsStatut: maj.optionNotificationsStatut, optionFacturationIzyfacture: maj.optionFacturationIzyfacture, optionCaissePos: maj.optionCaissePos, optionVenteGros: maj.optionVenteGros === true, optionEnseigne: maj.optionEnseigne === true, optionCaisseSeule: maj.optionCaisseSeule === true, optionRestauration: maj.optionRestauration === true, optionClientsCredit: maj.optionClientsCredit === true, optionHorsLigne: maj.optionHorsLigne === true, optionCuisineCommande: maj.optionCuisineCommande === true, nbPhotosAuto: maj.nbPhotosAuto === 3 ? 3 : 1, notif: vueReglagesNotif(entry, "superadmin") });
 });
 
 // -- Second volet d'un marchand HYBRIDE (Etape 48) : accorde, change ou retire le module secondaire.
@@ -3390,6 +3406,20 @@ app.put("/api/:id/catalogue", protegerAcces, (req, res) => {
   // route (hors interface) pourrait sinon quand meme glisser stockIllimite:true - on l'ignore silencieusement
   // ici plutot que de rejeter tout l'enregistrement du catalogue pour ca.
   let corps = req.body;
+  // Etape 104 : les champs « cuisine a la commande » (plat, delai, portions du jour) ne se reglent QUE par les routes /cuisine (option du super-administrateur) :
+  // on reinjecte ceux deja enregistres (un navigateur au catalogue perime ne les efface donc jamais) et on ignore ceux envoyes ici ; l'indicateur calcule platCuisine n'est jamais retenu.
+  if (Array.isArray(corps)) {
+    const actuel = entry.engine.getCatalog() || [];
+    corps = corps.map((p) => {
+      if (!p || typeof p !== "object") return p;
+      const q = Object.assign({}, p);
+      cuisineLib.CHAMPS_PLAT.forEach((k) => { delete q[k]; });
+      delete q.platCuisine;
+      const avant = actuel.filter((x) => x && x.id === p.id)[0];
+      if (avant) cuisineLib.CHAMPS_PLAT.forEach((k) => { if (avant[k] !== undefined) q[k] = avant[k]; });
+      return q;
+    });
+  }
   if (!entry.merchant.optionStockIllimite && Array.isArray(corps)) {
     corps = corps.map((p) => (p && p.stockIllimite ? Object.assign({}, p, { stockIllimite: false }) : p));
   }
@@ -4547,12 +4577,16 @@ app.post("/api/:id/transport/exemple", protegerAcces, (req, res) => {
 
 app.get("/api/:id/parametres", protegerAcces, (req, res) => {
   const entry = getMarchandAutorise(req, res, "parametres"); if (!entry) return;
-  res.json(entry.engine.getSettings());
+  const reglages = entry.engine.getSettings();
+  // Etape 104 : les reglages de la cuisine a la commande ne sont montres que si l'option est ouverte (sinon invisibles, comme l'option elle-meme).
+  if (reglages && reglages.cuisine !== undefined && !(engines[req.params.id] && engines[req.params.id].merchant.optionCuisineCommande === true)) { const copie = Object.assign({}, reglages); delete copie.cuisine; return res.json(copie); }
+  res.json(reglages);
 });
 
 app.put("/api/:id/parametres", protegerAcces, (req, res) => {
   const entry = getMarchandAutorise(req, res, "parametres"); if (!entry) return;
   let corps = req.body || {};
+  if (corps.cuisine !== undefined) { corps = Object.assign({}, corps); delete corps.cuisine; } // Etape 104 : les horaires de cuisine ne se reglent que par PUT /api/:id/cuisine/reglages (option du super-administrateur)
   if (corps.fuseau !== undefined && !sh.fuseauValide(corps.fuseau)) {
     return res.status(400).json({ erreur: "Fuseau horaire invalide (exemple : Africa/Douala)." });
   }
@@ -4572,6 +4606,45 @@ app.put("/api/:id/parametres", protegerAcces, (req, res) => {
     delete corps.caisse;
   }
   res.json(entry.engine.updateSettings(corps));
+});
+
+// -- Etape 104 : « Cuisine a la commande » (restaurant) : horaires, plats a la commande + delai de preparation, portions du jour. --
+// Option payante du SEUL super-administrateur (PUT /api/marchands/:id/options-payantes) : tant qu'elle est fermee, TOUTES ces routes repondent 403,
+// meme pour un appel direct hors interface. Le marchand ne les voit jamais (onglet absent de /admin) et ne peut pas non plus glisser ces
+// champs par PUT /catalogue ni PUT /parametres (voir les filtres plus haut).
+function cuisineEntree(req, res, permission) {
+  const entry = getMarchandAutorise(req, res, permission); if (!entry) return null;
+  const complet = engines[req.params.id];
+  if (!complet || !complet.merchant || complet.merchant.optionCuisineCommande !== true || !entry.engine || entry.engine.type !== "catalogue") {
+    res.status(403).json({ erreur: "Cette option n'est pas activée pour ce marchand." });
+    return null;
+  }
+  return entry;
+}
+app.get("/api/:id/cuisine", protegerAcces, (req, res) => {
+  const entry = cuisineEntree(req, res, ["catalogue", "caisse", "parametres"]); if (!entry) return;
+  res.json(entry.engine.cuisineVue());
+});
+app.put("/api/:id/cuisine/reglages", protegerAcces, (req, res) => {
+  const entry = cuisineEntree(req, res, "parametres"); if (!entry) return;
+  const r = entry.engine.cuisineDefinirReglages(req.body || {});
+  if (r.erreur) return res.status(400).json({ erreur: r.erreur });
+  res.json(r);
+});
+app.put("/api/:id/cuisine/plats", protegerAcces, (req, res) => {
+  const entry = cuisineEntree(req, res, "catalogue"); if (!entry) return;
+  const liste = (req.body || {}).plats;
+  if (!Array.isArray(liste) || liste.length > 5000) return res.status(400).json({ erreur: "Liste de plats invalide." });
+  const r = entry.engine.cuisineDefinirPlats(liste.map((e) => ({ id: e && e.id, aLaCommande: e && e.aLaCommande === true, delaiPrepMin: e && e.delaiPrepMin })));
+  if (r.erreur) return res.status(400).json({ erreur: r.erreur });
+  res.json(r);
+});
+app.put("/api/:id/cuisine/aujourdhui", protegerAcces, (req, res) => {
+  const entry = cuisineEntree(req, res, ["catalogue", "caisse"]); if (!entry) return;
+  const c = req.body || {};
+  const r = entry.engine.cuisineDefinirJour({ id: c.id, portions: c.portions, indisponible: c.indisponible });
+  if (r.erreur) return res.status(400).json({ erreur: r.erreur });
+  res.json(r);
 });
 
 // -- Numero de notification personnel (recoit un message WhatsApp quand un client demande a parler a un
@@ -6559,6 +6632,13 @@ async function essayerEnvoyerMenuInteractif(marchand, destinataire, phoneNumberI
   // options possibles -> boutons (avec le conseiller, ça tient exactement dans la limite de 3). Etape
   // dediee "awaiting_mode_livraison" (PAS "idle", contrairement a couleur/taille/variante ci-dessous).
   if (etat.stage === "awaiting_mode_livraison" && etat.pendingChoice && etat.pendingChoice.type === "mode_livraison") {
+    const boutons = etat.pendingChoice.options.slice(0, 2).map((opt) => ({ id: String(opt), title: tronquerTexte(String(opt), 20) }));
+    boutons.push({ id: ID_HUMAIN, title: tW(etat, "Contacter un conseiller", "Contact an advisor") });
+    return envoyerBoutonsWhatsApp(destinataire, phoneNumberId, texte, boutons);
+  }
+
+  // Etape 104 : « Aujourd'hui ou demain ? » (cuisine a la commande) - 2 boutons + conseiller. L'heure de demain reste en texte libre.
+  if (etat.stage === "awaiting_jour_cuisine" && etat.pendingChoice && etat.pendingChoice.type === "jour_cuisine") {
     const boutons = etat.pendingChoice.options.slice(0, 2).map((opt) => ({ id: String(opt), title: tronquerTexte(String(opt), 20) }));
     boutons.push({ id: ID_HUMAIN, title: tW(etat, "Contacter un conseiller", "Contact an advisor") });
     return envoyerBoutonsWhatsApp(destinataire, phoneNumberId, texte, boutons);
