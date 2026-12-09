@@ -3245,7 +3245,7 @@ app.get("/api/marchands/:id/whatsapp", protegerAcces, async (req, res) => {
   try {
     res.json(await lireStatutNumeroMeta(ctx.phoneNumberId));
   } catch (erreur) {
-    res.status(502).json({ erreur: erreur.message, codeMeta: erreur.metaCode || null });
+    res.status(422).json({ erreur: "Meta : " + erreur.message, codeMeta: erreur.metaCode || null });
   }
 });
 
@@ -3262,14 +3262,14 @@ app.post("/api/marchands/:id/whatsapp/enregistrer", protegerAcces, async (req, r
     });
     const j = await reponse.json().catch(() => ({}));
     if (!reponse.ok || j.success === false) {
-      return res.status(502).json({ erreur: (j.error && j.error.message) || ("Meta a refusé l'enregistrement (" + reponse.status + ")."), codeMeta: (j.error && j.error.code) || null });
+      return res.status(422).json({ erreur: "Meta : " + ((j.error && j.error.message) || ("enregistrement refusé (" + reponse.status + ")")), codeMeta: (j.error && j.error.code) || null });
     }
     console.log("[" + req.params.id + "] Numéro WhatsApp enregistré auprès de Meta par " + req.auth.adminUser + ".");
     let statut = null;
     try { statut = await lireStatutNumeroMeta(ctx.phoneNumberId); } catch (_) { /* le statut sera relu au prochain clic */ }
     res.json({ ok: true, statut });
   } catch (erreur) {
-    res.status(502).json({ erreur: erreur.message || "Échec de l'appel à Meta." });
+    res.status(422).json({ erreur: "Meta : " + (erreur.message || "échec de l'appel.") });
   }
 });
 
