@@ -902,6 +902,23 @@ const I18N = {
     // Etape 78 : vente en gros
     labelOptionVenteGros: "Vente en gros (grille de prix par palier, liste de grossistes reconnus sur WhatsApp et à la caisse, onglet Vente en gros)",
     ongletVenteGros: "Vente en gros",
+    ongletCuisine: "Cuisine",
+    labelOptionCuisine: "Cuisine à la commande (restaurant : jour et heure de retrait, délai de préparation par plat, portions du jour ; ajoute l'onglet Cuisine ; réversible, aucune donnée supprimée)",
+    cuiNote: "Réglez vos horaires, indiquez quels articles sont des plats préparés à la commande (avec leur délai de préparation), puis annoncez chaque jour vos portions. Vos clients commandent pour aujourd'hui ou pour demain ; au-delà, le robot les invite à vous appeler.",
+    cuiH3Horaires: "Horaires et numéro d'appel",
+    cuiOuverture: "Ouverture", cuiFermeture: "Fermeture",
+    cuiLimite: "Heure limite sur toute la carte (après cette heure, seuls les plats dont vous annoncez des portions restent commandables pour aujourd'hui)",
+    cuiNumero: "Numéro d'appel pour les autres dates (indiqué au client qui veut commander au-delà de demain)",
+    cuiEnregistrerHoraires: "Enregistrer les horaires",
+    cuiH3Plats: "Mes plats préparés à la commande",
+    cuiColPlat: "Article", cuiColACommande: "Plat à la commande", cuiColDelai: "Délai de préparation (minutes)",
+    cuiEnregistrerPlats: "Enregistrer les plats",
+    cuiH3Jour: "Aujourd'hui",
+    cuiJourNote: "Annoncez le nombre de portions que vous avez aujourd'hui. Sans annonce, toute la carte est commandable avant l'heure limite ; après, seuls les plats annoncés le restent. Les annonces se remettent à zéro à minuit.",
+    cuiColPortions: "J'en ai aujourd'hui", cuiColPrises: "Déjà commandées", cuiColRestant: "Restant", cuiColIndispo: "Indisponible aujourd'hui",
+    cuiAnnoncer: "Annoncer", cuiEffacer: "Effacer l'annonce", cuiIndisponible: "Indisponible", cuiDisponible: "Rendre disponible",
+    cuiAucunPlat: "Aucun plat à la commande : cochez d'abord vos plats dans le tableau ci-dessus.",
+    cuiEnregistre: "Enregistré.", cuiPour: "Pour", cuiAujourdhui: "aujourd'hui", cuiDemain: "demain", cuiA: "à", cuiEstimee: "estimée", cuiSansAnnonce: "toute la carte avant l'heure limite",
     jdMagasin: "Magasin : {m}", jdNbRuptures: "{n} article(s) en rupture", jdBon: "Bon : {b}", jdFidActive: "Fidélité activée", jdFidInactive: "Fidélité désactivée",
     // Etape 84 : volet enseigne
     "ongletMagasins": "Magasins",
@@ -2416,6 +2433,23 @@ const I18N = {
     // Step 78: wholesale
     labelOptionVenteGros: "Wholesale selling (tiered price grid, wholesaler list recognised on WhatsApp and at the register, Wholesale tab)",
     ongletVenteGros: "Wholesale",
+    ongletCuisine: "Kitchen",
+    labelOptionCuisine: "Made-to-order kitchen (restaurant: pickup day and time, preparation time per dish, daily portions; adds the Kitchen tab; reversible, no data deleted)",
+    cuiNote: "Set your hours, mark which items are dishes prepared to order (with their preparation time), then announce your portions each day. Customers order for today or tomorrow; beyond that, the bot invites them to call you.",
+    cuiH3Horaires: "Hours and call number",
+    cuiOuverture: "Opening", cuiFermeture: "Closing",
+    cuiLimite: "Cut-off time for the whole menu (after it, only dishes with announced portions can still be ordered for today)",
+    cuiNumero: "Call number for other dates (shown to customers who want to order beyond tomorrow)",
+    cuiEnregistrerHoraires: "Save hours",
+    cuiH3Plats: "My dishes prepared to order",
+    cuiColPlat: "Item", cuiColACommande: "Made to order", cuiColDelai: "Preparation time (minutes)",
+    cuiEnregistrerPlats: "Save dishes",
+    cuiH3Jour: "Today",
+    cuiJourNote: "Announce how many portions you have today. Without an announcement, the whole menu can be ordered before the cut-off time; after it, only announced dishes can. Announcements reset at midnight.",
+    cuiColPortions: "I have today", cuiColPrises: "Already ordered", cuiColRestant: "Left", cuiColIndispo: "Unavailable today",
+    cuiAnnoncer: "Announce", cuiEffacer: "Clear announcement", cuiIndisponible: "Unavailable", cuiDisponible: "Make available",
+    cuiAucunPlat: "No made-to-order dish yet: tick your dishes in the table above first.",
+    cuiEnregistre: "Saved.", cuiPour: "For", cuiAujourdhui: "today", cuiDemain: "tomorrow", cuiA: "at", cuiEstimee: "estimated", cuiSansAnnonce: "whole menu before the cut-off",
     jdMagasin: "Store: {m}", jdNbRuptures: "{n} item(s) out of stock", jdBon: "Voucher: {b}", jdFidActive: "Loyalty on", jdFidInactive: "Loyalty off",
     // Step 84: retail chain
     "ongletMagasins": "Stores",
@@ -3889,6 +3923,8 @@ function construireOnglets() {
         marchandActif.optionEnseigne ? ["preparation", t("ongletPreparation"), renderEnsPreparation, "preparation"] : null,
         marchandActif.optionEnseigne ? ["fidelite", t("ongletFidelite"), renderEnsFidelite, "gestion"] : null,
         marchandActif.optionEnseigne ? ["direction", t("ongletDirection"), renderEnsDirection, "rapports"] : null,
+        // Etape 104 : « Cuisine a la commande » (option payante superadmin) - onglet absent tant que l'option est fermee.
+        marchandActif.optionCuisineCommande ? ["cuisine", t("ongletCuisine"), renderCuisine, ["catalogue", "parametres"]] : null,
         caisseSeuleAdmin() || entrepotAdmin() ? null : ["simulateur", t("ongletSimulateur"), renderSimulateur, ["catalogue", "conversations"]],
         ["rapports", t("ongletRapports"), renderRapports, "rapports"],
         ["inventaire", t("ongletInventaire"), renderInventaire, "inventaire"],
@@ -3923,7 +3959,7 @@ function construireOnglets() {
   // Etape 64 : marchand HYBRIDE = onglets regroupes (Tableau de bord, Produits, Rendez-vous, Echanges, Administration).
   // Les boutons d'onglet restent TOUS dans le DOM (allerVersOnglet() et les tuiles du Tableau de bord continuent de
   // fonctionner) ; seuls ceux du groupe actif sont affiches. Marchand a un seul volet : rien n'est regroupe.
-  const GROUPE_DE = { dashboard: "dashboard", catalogue: "produits", commandes: "produits", caisse: "produits", rapportcaisse: "produits", clients: "produits", gros: "produits", magasins: "produits", preparation: "produits", fidelite: "produits", direction: "produits", rapports: "produits", inventaire: "produits", parametres: "produits",
+  const GROUPE_DE = { dashboard: "dashboard", cuisine: "produits", catalogue: "produits", commandes: "produits", caisse: "produits", rapportcaisse: "produits", clients: "produits", gros: "produits", magasins: "produits", preparation: "produits", fidelite: "produits", direction: "produits", rapports: "produits", inventaire: "produits", parametres: "produits",
     services: "rdv", rendezvous: "rdv", parametresService: "rdv", chambres: "hebergement", sejours: "hebergement", calendrier: "hebergement", parametresHeb: "hebergement", lignes: "transport", departs: "transport", billets: "transport", manifeste: "transport", parametresTrp: "transport", simulateur: "echanges", conversations: "echanges", facturation: "admin", employes: "admin", journal: "admin", compte: "admin" };
   const LIBELLE_GROUPE = { dashboard: t("ongletTableauDeBord"), produits: t("groupeProduits"), rdv: t("groupeRdv"), hebergement: t("groupeHebergement"), transport: t("groupeTransport"), echanges: t("groupeEchanges"), admin: t("groupeAdmin") };
   const barreGroupes = document.getElementById("barreGroupes");
@@ -4431,7 +4467,7 @@ async function renderCatalogue() {
               "<td><input data-p='" + pi + "' data-v='" + vi + "' data-champ='taille' value=\"" + esc(v.taille) + "\" /></td>" +
               "<td><input type='number' data-p='" + pi + "' data-v='" + vi + "' data-champ='prix' value='" + v.prix + "' />" + (v.prixADefinir === true ? "<br /><span class='prix-a-definir'>" + esc(t("syPrixADefinir")) + "</span>" : "") + "</td>" +
               "<td><input type='number' data-p='" + pi + "' data-v='" + vi + "' data-champ='stockReel' step='" + (p.venteDecimale ? "any" : "1") + "' value='" + v.stockReel + "' class=\"" + (!p.stockIllimite && v.stockReel <= (v.seuilAlerte || 0) ? "alerte-stock" : "") + "\" /></td>" +
-              "<td title=\"" + esc(t("titleStockVirtuel")) + "\">" + (p.stockIllimite ? "∞ " + t("stockIllimiteSymbole") : (v.stockVirtuel != null ? v.stockVirtuel : v.stockReel)) + "</td>" +
+              "<td title=\"" + esc(t("titleStockVirtuel")) + "\">" + ((p.stockIllimite || p.platCuisine) ? "∞ " + t("stockIllimiteSymbole") : (v.stockVirtuel != null ? v.stockVirtuel : v.stockReel)) + "</td>" +
               "<td><input type='number' data-p='" + pi + "' data-v='" + vi + "' data-champ='seuilAlerte' value='" + (v.seuilAlerte || 0) + "' /></td>" +
               (marchandActif.optionCaissePos ? "<td><input data-p='" + pi + "' data-v='" + vi + "' data-champ='codeBarres' value=\"" + esc(v.codeBarres || "") + "\" placeholder=\"" + esc(t("placeholderCodeBarres")) + "\" style='min-width:0;width:100%;' /></td>" : "") +
               (coutsVisibles ? "<td><input type='number' min='0' step='any' data-p='" + pi + "' data-v='" + vi + "' data-champ='prixAchat' value='" + (v.prixAchat != null ? v.prixAchat : "") + "' title=\"" + esc(v.prixAchat != null && v.prix > 0 ? t("titreMargeUnitaire", { m: formaterNb(v.prix - v.prixAchat), p: Math.round((v.prix - v.prixAchat) * 100 / v.prix) }) : "") + "\" style='min-width:0;width:100%;' /></td>" : "") +
@@ -5874,6 +5910,7 @@ async function renderCommandesListe() {
           : "<span style='background:#e2f0ff; color:#0a4a8f; padding:2px 8px; border-radius:10px; font-size:0.85em; white-space:nowrap;'>" + t("badgeLivraison") + "</span>") + "</td>" +
         "<td>" + (o.source === "pos" ? "—" : esc(o.telephone)) + "</td>" +
         "<td>" + (o.source === "pos" ? "—" : esc(o.adresse) +
+          (o.cuisine ? "<div class='raison'><strong>" + esc(t("cuiPour")) + " : " + esc(libelleServiceCuisine(o.cuisine)) + "</strong></div>" : "") +
           (o.coordonneesCorrigeesLe ? " <span class='raison'>(" + t("badgeCoordonneesCorrigees") + ")</span>" : "") +
           "<div><button type='button' data-corriger='" + o.id + "' data-retrait='" + (o.modeLivraison === "retrait" ? "1" : "0") + "' data-tel='" + esc(o.telephone || "") + "' data-adr='" + esc(o.adresse || "") + "'>" + t("btnCorrigerCoordonnees") + "</button></div>") + "</td>" +
         "<td><select data-commande='" + o.id + "'>" + statuts.map((s) => "<option value='" + s + "'" + (s === o.statut ? " selected" : "") + ">" + esc(libelleStatutCommande(s)) + "</option>").join("") + "</select>" +
@@ -9657,6 +9694,7 @@ function blocOptionsPayantesHtml() {
     "<label style='display:block;margin-bottom:10px;'><input type='checkbox' id='champOptionVenteGros'" + (marchandActif.optionVenteGros ? " checked" : "") + " /> " + t("labelOptionVenteGros") + "</label>" +
     "<label style='display:block;margin-bottom:10px;'><input type='checkbox' id='champOptionEnseigne'" + (marchandActif.optionEnseigne ? " checked" : "") + " /> " + t("labelOptionEnseigne") + "</label>" +
     (marchandActif.type === "catalogue" ? "<label style='display:block;margin-bottom:10px;'><input type='checkbox' id='champOptionRestauration'" + (marchandActif.optionRestauration ? " checked" : "") + " /> " + t("labelOptionRestauration") + "</label>" : "") +
+    (marchandActif.type === "catalogue" ? "<label style='display:block;margin-bottom:10px;'><input type='checkbox' id='champOptionCuisine'" + (marchandActif.optionCuisineCommande ? " checked" : "") + " /> " + t("labelOptionCuisine") + "</label>" : "") +
     (marchandActif.type === "catalogue" ? "<label style='display:block;margin-bottom:10px;'><input type='checkbox' id='champOptionHorsLigne'" + (marchandActif.optionHorsLigne ? " checked" : "") + " /> " + t("labelOptionHorsLigne") + "</label>" : "") +
     (marchandActif.type === "catalogue" ? "<label style='display:block;margin-bottom:10px;'><input type='checkbox' id='champOptionClientsCredit'" + (marchandActif.optionClientsCredit ? " checked" : "") + " /> " + t("labelOptionClientsCredit") + "</label>" : "") +
     ((marchandActif.type === "catalogue" && modulesAdmin().length === 1) ? "<label style='display:block;margin-bottom:10px;'><input type='checkbox' id='champOptionCaisseSeule'" + (marchandActif.optionCaisseSeule ? " checked" : "") + " /> " + t("labelOptionCaisseSeule") + "</label>" : "") +
@@ -9845,6 +9883,7 @@ function brancherBlocOptionsPayantes() {
           optionVenteGros: document.getElementById("champOptionVenteGros").checked,
           optionEnseigne: document.getElementById("champOptionEnseigne").checked,
           ...(document.getElementById("champOptionRestauration") ? { optionRestauration: document.getElementById("champOptionRestauration").checked } : {}),
+          ...(document.getElementById("champOptionCuisine") ? { optionCuisineCommande: document.getElementById("champOptionCuisine").checked } : {}),
           ...(document.getElementById("champOptionHorsLigne") ? { optionHorsLigne: document.getElementById("champOptionHorsLigne").checked } : {}),
           ...(document.getElementById("champOptionClientsCredit") ? { optionClientsCredit: document.getElementById("champOptionClientsCredit").checked } : {}),
           ...(document.getElementById("champOptionCaisseSeule") ? { optionCaisseSeule: document.getElementById("champOptionCaisseSeule").checked } : {})
@@ -11139,6 +11178,67 @@ async function renderEnsPreparation() {
 }
 
 // ---------------- Fidelite (gestion) ----------------
+
+// -- Etape 104 : onglet « Cuisine » (option payante du super-administrateur : absent tant qu'elle est fermee) --
+function libelleServiceCuisine(c) {
+  if (!c) return "";
+  const h = c.heure ? c.heure.replace(/^0/, "").replace(":00", "h").replace(":", "h") : "";
+  return t(c.jour === "tomorrow" ? "cuiDemain" : "cuiAujourdhui") + (h ? " " + t("cuiA") + " " + h : "") + (c.estimee ? " (" + t("cuiEstimee") + ")" : "");
+}
+async function renderCuisine() {
+  const zone = document.getElementById("contenuOnglet");
+  zone.innerHTML = "<div class='chargement'>" + t("chargement") + "</div>";
+  const idm = marchandActif.id;
+  let d;
+  try { d = await api("/api/" + idm + "/cuisine"); } catch (e) { zone.innerHTML = "<p class='erreur'>" + esc(t("erreurPrefixe") + e.message) + "</p>"; return; }
+  const r = d.reglages;
+  const plats = d.plats.filter((p) => p.aLaCommande);
+  zone.innerHTML =
+    "<h2>" + t("ongletCuisine") + "</h2><p class='raison'>" + t("cuiNote") + "</p>" +
+    "<h3>" + t("cuiH3Horaires") + "</h3>" +
+    "<label>" + t("cuiOuverture") + "</label><input type='time' id='cuiOuv' value=\"" + esc(r.ouverture) + "\" style='width:140px;' />" +
+    "<label>" + t("cuiLimite") + "</label><input type='time' id='cuiLim' value=\"" + esc(r.limite) + "\" style='width:140px;' />" +
+    "<label>" + t("cuiFermeture") + "</label><input type='time' id='cuiFer' value=\"" + esc(r.fermeture) + "\" style='width:140px;' />" +
+    "<label>" + t("cuiNumero") + "</label><input type='text' id='cuiNum' maxlength='20' value=\"" + esc(r.numeroAppel) + "\" style='width:220px;' />" +
+    "<div><button id='btnCuiHoraires' class='principal'>" + t("cuiEnregistrerHoraires") + "</button></div>" +
+    "<h3>" + t("cuiH3Plats") + "</h3>" +
+    "<table class='table-donnees'><tr><th>" + t("cuiColPlat") + "</th><th>" + t("cuiColACommande") + "</th><th>" + t("cuiColDelai") + "</th></tr>" +
+    d.plats.map((p) => "<tr><td>" + esc(p.nom) + (p.cat ? " <span class='raison'>(" + esc(p.cat) + ")</span>" : "") + "</td>" +
+      "<td><input type='checkbox' data-cui-plat='" + esc(p.id) + "'" + (p.aLaCommande ? " checked" : "") + " /></td>" +
+      "<td><input type='number' min='0' max='720' step='5' data-cui-delai='" + esc(p.id) + "' value='" + p.delaiPrepMin + "' style='width:90px;' /></td></tr>").join("") + "</table>" +
+    "<div><button id='btnCuiPlats' class='principal'>" + t("cuiEnregistrerPlats") + "</button></div>" +
+    "<h3>" + t("cuiH3Jour") + " <span class='raison'>(" + esc(d.aujourdhui) + ")</span></h3><p class='raison'>" + t("cuiJourNote") + "</p>" +
+    (plats.length
+      ? "<table class='table-donnees'><tr><th>" + t("cuiColPlat") + "</th><th>" + t("cuiColPortions") + "</th><th>" + t("cuiColPrises") + "</th><th>" + t("cuiColRestant") + "</th><th>" + t("cuiColIndispo") + "</th></tr>" +
+        plats.map((p) => {
+          const restant = p.indisponible ? "—" : (p.portions === null ? "<span class='raison'>" + esc(t("cuiSansAnnonce")) + "</span>" : Math.max(0, p.portions - p.prises));
+          return "<tr><td>" + esc(p.nom) + "</td>" +
+            "<td><input type='number' min='0' max='9999' data-cui-portions='" + esc(p.id) + "' value=\"" + (p.portions === null ? "" : p.portions) + "\" style='width:90px;' /> " +
+              "<button type='button' data-cui-annoncer='" + esc(p.id) + "'>" + t("cuiAnnoncer") + "</button> " +
+              (p.portions !== null ? "<button type='button' data-cui-effacer='" + esc(p.id) + "'>" + t("cuiEffacer") + "</button>" : "") + "</td>" +
+            "<td>" + p.prises + "</td><td>" + restant + "</td>" +
+            "<td>" + (p.indisponible ? "<strong>" + t("cuiIndisponible") + "</strong> <button type='button' data-cui-dispo='" + esc(p.id) + "'>" + t("cuiDisponible") + "</button>" : "<button type='button' data-cui-indispo='" + esc(p.id) + "'>" + t("cuiIndisponible") + "</button>") + "</td></tr>";
+        }).join("") + "</table>"
+      : "<p>" + t("cuiAucunPlat") + "</p>");
+  const appeler = async (chemin, corps, message) => {
+    try { await api("/api/" + idm + "/cuisine/" + chemin, { method: "PUT", body: JSON.stringify(corps) }); if (message) alert(t("cuiEnregistre")); renderCuisine(); }
+    catch (e) { alert(t("erreurPrefixe") + e.message); }
+  };
+  document.getElementById("btnCuiHoraires").onclick = () => appeler("reglages", { ouverture: document.getElementById("cuiOuv").value, limite: document.getElementById("cuiLim").value, fermeture: document.getElementById("cuiFer").value, numeroAppel: document.getElementById("cuiNum").value }, true);
+  document.getElementById("btnCuiPlats").onclick = () => appeler("plats", { plats: d.plats.map((p) => ({
+    id: p.id,
+    aLaCommande: zone.querySelector("[data-cui-plat='" + CSS.escape(p.id) + "']").checked,
+    delaiPrepMin: Number(zone.querySelector("[data-cui-delai='" + CSS.escape(p.id) + "']").value) || 0
+  })) }, true);
+  Array.prototype.forEach.call(zone.querySelectorAll("[data-cui-annoncer]"), (b) => { b.onclick = () => {
+    const id = b.getAttribute("data-cui-annoncer"); const v = zone.querySelector("[data-cui-portions='" + CSS.escape(id) + "']").value;
+    appeler("aujourdhui", { id, portions: v === "" ? null : Number(v) });
+  }; });
+  Array.prototype.forEach.call(zone.querySelectorAll("[data-cui-effacer]"), (b) => { b.onclick = () => appeler("aujourdhui", { id: b.getAttribute("data-cui-effacer"), portions: null }); });
+  Array.prototype.forEach.call(zone.querySelectorAll("[data-cui-indispo]"), (b) => { b.onclick = () => appeler("aujourdhui", { id: b.getAttribute("data-cui-indispo"), indisponible: true }); });
+  Array.prototype.forEach.call(zone.querySelectorAll("[data-cui-dispo]"), (b) => { b.onclick = () => appeler("aujourdhui", { id: b.getAttribute("data-cui-dispo"), indisponible: false }); });
+}
+
 async function renderEnsFidelite() {
   const zone = document.getElementById("contenuOnglet");
   zone.innerHTML = "<div class='chargement'>" + t("chargement") + "</div>";
