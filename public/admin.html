@@ -3317,7 +3317,7 @@ async function api(chemin, opts) {
     throw new Error(t(remplacee ? "sessionRemplacee" : "sessionExpiree"));
   }
   if (!res.ok) {
-    let message = res.statusText, donnees = null;
+    let message = res.statusText || ("HTTP " + res.status + " " + chemin.split("?")[0]), donnees = null; // HTTP/2 n'envoie pas de texte de statut : on affiche au moins le code et la route
     try { const j = await res.json(); donnees = j; if (j && j.erreur) message = j.erreur; } catch (e) {}
     const er = new Error(message); er.statut = res.status; if (donnees && donnees.code) er.code = donnees.code; er.data = donnees; // Etape 95 : code et donnees de la reponse d'erreur (ex: articles manquants a la reception)
     throw er;
