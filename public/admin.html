@@ -139,6 +139,7 @@
   <select id="selecteurMarchand"></select>
   <span id="nomMarchandSeul" style="font-weight:600; display:none;"></span>
   <button id="btnModifierMarchand" style="display:none;background:transparent;color:#fff;border:1px solid rgba(255,255,255,0.4);border-radius:6px;padding:6px 12px;"></button>
+  <button id="btnWaMarchand" style="display:none;background:transparent;color:#fff;border:1px solid rgba(255,255,255,0.4);border-radius:6px;padding:6px 12px;"></button>
   <button id="btnSuspendreMarchand" style="display:none;background:transparent;color:#fff;border:1px solid rgba(255,255,255,0.4);border-radius:6px;padding:6px 12px;"></button>
   <button id="btnSupprimerMarchand" style="display:none;background:transparent;color:#ffb3b3;border:1px solid rgba(255,179,179,0.5);border-radius:6px;padding:6px 12px;"></button>
   <button id="btnNouveauMarchand" style="background:transparent;color:#fff;border:1px solid rgba(255,255,255,0.4);border-radius:6px;padding:6px 12px;"></button>
@@ -226,6 +227,18 @@ const I18N = {
     act_session_precedente_fermee: "Connexion sur un nouvel appareil (ancien appareil déconnecté)", act_vente_caisse_regularisation_creee: "Vente de caisse régularisée (vente perdue)", act_vente_caisse_envoi_appareil_remplace: "Vente hors ligne envoyée par un appareil remplacé",
 
     btnModifier: "Modifier",
+    btnWaNumero: "Numéro WhatsApp",
+    waAucunNumero: "Aucun phone_number_id n'est enregistré pour ce marchand : renseignez-le d'abord avec le bouton Modifier.",
+    waStatutTitre: "Numéro WhatsApp de {nom}",
+    waLigneNumero: "Numéro : {v}",
+    waLigneStatut: "Statut chez Meta : {v}",
+    waLigneNom: "Nom d'affichage : {v}",
+    waLigneCode: "Code SMS : {v}",
+    waConnecte: "Ce numéro est connecté : rien à faire.",
+    waAttente: "Ce numéro n'est pas encore connecté. Si son nom d'affichage est approuvé, il faut l'enregistrer auprès de Meta avec un code PIN à 6 chiffres.\n\nVoulez-vous l'enregistrer maintenant ?",
+    waPromptPin: "Choisissez un code PIN à 6 chiffres pour ce numéro (la première fois, il devient son code de vérification en deux étapes).\n\nNotez-le : Meta le redemandera si le numéro doit être ré-enregistré.",
+    waPinInvalide: "Le code PIN doit comporter exactement 6 chiffres.",
+    waEnregistre: "Numéro enregistré auprès de Meta.\nStatut actuel : {v}\n\nS'il apparaît encore « en attente » dans le gestionnaire Meta, patientez quelques minutes puis cliquez de nouveau sur ce bouton.",
     btnNouveauMarchand: "+ Nouveau marchand",
     suspendreCeMarchand: "Suspendre ce marchand",
     reactiverCeMarchand: "Réactiver ce marchand",
@@ -1727,6 +1740,18 @@ const I18N = {
     act_session_precedente_fermee: "Signed in on a new device (previous device signed out)", act_vente_caisse_regularisation_creee: "Till sale adjusted (lost sale)", act_vente_caisse_envoi_appareil_remplace: "Offline sale sent by a replaced device",
 
     btnModifier: "Edit",
+    btnWaNumero: "WhatsApp number",
+    waAucunNumero: "No phone_number_id is saved for this merchant: enter it first with the Edit button.",
+    waStatutTitre: "WhatsApp number of {nom}",
+    waLigneNumero: "Number: {v}",
+    waLigneStatut: "Status at Meta: {v}",
+    waLigneNom: "Display name: {v}",
+    waLigneCode: "SMS code: {v}",
+    waConnecte: "This number is connected: nothing to do.",
+    waAttente: "This number is not connected yet. If its display name is approved, it must be registered with Meta using a 6-digit PIN.\n\nRegister it now?",
+    waPromptPin: "Choose a 6-digit PIN for this number (the first time, it becomes its two-step verification code).\n\nWrite it down: Meta will ask for it again if the number must be re-registered.",
+    waPinInvalide: "The PIN must be exactly 6 digits.",
+    waEnregistre: "Number registered with Meta.\nCurrent status: {v}\n\nIf it still shows as pending in the Meta manager, wait a few minutes and click this button again.",
     btnNouveauMarchand: "+ New merchant",
     suspendreCeMarchand: "Suspend this merchant",
     reactiverCeMarchand: "Reactivate this merchant",
@@ -3373,6 +3398,7 @@ async function demarrer(idASelectionner) {
   const nomSeul = document.getElementById("nomMarchandSeul");
   const btnNouveau = document.getElementById("btnNouveauMarchand");
   const btnModifier = document.getElementById("btnModifierMarchand");
+  const btnWa = document.getElementById("btnWaMarchand");
   const btnSuspendre = document.getElementById("btnSuspendreMarchand");
   const btnSupprimer = document.getElementById("btnSupprimerMarchand");
   // Repli de securite (2 octobre 2026) : ces boutons sont reserves au super-administrateur et vivent dans le
@@ -3391,6 +3417,7 @@ async function demarrer(idASelectionner) {
   nomSeul.style.display = "none";
   btnNouveau.style.display = "none";
   btnModifier.style.display = "none";
+  btnWa.style.display = "none";
   btnSuspendre.style.display = "none";
   btnSupprimer.style.display = "none";
   // Par la meme occasion, on detache aussi les gestionnaires de clic poses lors d'un appel precedent de
@@ -3399,10 +3426,12 @@ async function demarrer(idASelectionner) {
   sel.onchange = null;
   btnSuspendre.onclick = null;
   btnModifier.onclick = null;
+  btnWa.onclick = null;
   btnSupprimer.onclick = null;
 
   document.getElementById("titreHeader").textContent = "IzyVendeur — " + t("admin");
   document.getElementById("btnModifierMarchand").textContent = t("btnModifier");
+  document.getElementById("btnWaMarchand").textContent = t("btnWaNumero");
   document.getElementById("btnSupprimerMarchand").textContent = t("supprimer");
   document.getElementById("btnNouveauMarchand").textContent = t("btnNouveauMarchand");
   document.getElementById("btnDeconnexion").textContent = t("btnDeconnexion");
@@ -3422,6 +3451,7 @@ async function demarrer(idASelectionner) {
     nomSeul.style.display = "none";
     btnNouveau.style.display = "";
     btnModifier.style.display = "";
+    btnWa.style.display = "";
     btnSuspendre.style.display = "";
     btnSupprimer.style.display = "";
     sel.innerHTML = marchands.map((m) => "<option value='" + esc(m.id) + "'>" + esc(m.nom) + " (" + esc(libelleMarchandType(m)) + ") — id: " + esc(m.id) + (m.pointDe ? " ↳ " + esc(m.pointDe) : "") + (actifPropreDe(m) === false ? t("suspendu") : "") + "</option>").join("");
@@ -3454,6 +3484,27 @@ async function demarrer(idASelectionner) {
         await demarrer();
       } catch (e) { alert(t("erreurPrefixe") + e.message); }
     };
+    // Etape 103 : statut du numero WhatsApp chez Meta + enregistrement (code PIN a 6 chiffres) quand il reste
+    // « En attente ». Super-administrateur uniquement (route serveur protegee aussi).
+    btnWa.onclick = async () => {
+      try {
+        // Le serveur est seul juge (la liste des marchands n'expose pas le phone_number_id) : s'il n'y en a pas, il repond une erreur explicite.
+        const st = await api("/api/marchands/" + marchandActif.id + "/whatsapp");
+        const v = (x) => x || "-";
+        const lignes = [
+          t("waStatutTitre", { nom: marchandActif.nom }), "",
+          t("waLigneNumero", { v: v(st.numero) }), t("waLigneStatut", { v: v(st.statut) }),
+          t("waLigneNom", { v: v(st.nomVerifie) + " (" + v(st.statutNom) + ")" }), t("waLigneCode", { v: v(st.statutCode) }), ""
+        ];
+        if (st.statut === "CONNECTED") { alert(lignes.join("\n") + t("waConnecte")); return; }
+        if (!confirm(lignes.join("\n") + t("waAttente"))) return;
+        const pin = (prompt(t("waPromptPin"), "") || "").trim();
+        if (!pin) return;
+        if (!/^\d{6}$/.test(pin)) { alert(t("waPinInvalide")); return; }
+        const r = await api("/api/marchands/" + marchandActif.id + "/whatsapp/enregistrer", { method: "POST", body: JSON.stringify({ pin }) });
+        alert(t("waEnregistre", { v: (r.statut && r.statut.statut) || "-" }));
+      } catch (e) { alert(t("erreurPrefixe") + e.message); }
+    };
     // Suppression definitive du REGISTRE (voir db.deleteMerchant) — reservee aux vraies erreurs de
     // creation (mauvais id/type) ou a un marchand qui part vraiment. Pour un marchand qui ne paie
     // simplement plus mais dont on veut garder l'historique, "Suspendre" ci-dessus est le bon outil.
@@ -3473,6 +3524,7 @@ async function demarrer(idASelectionner) {
     sel.style.display = "none";
     btnNouveau.style.display = "none";
     btnModifier.style.display = "none";
+    btnWa.style.display = "none";
     btnSupprimer.style.display = "none";
     nomSeul.style.display = "";
     nomSeul.textContent = marchands.length ? marchands[0].nom + " (id: " + marchands[0].id + ")" : "";
