@@ -3201,6 +3201,78 @@ app.put("/api/marchands/:id/infos", protegerAcces, async (req, res) => {
   res.json({ id: req.params.id, nom: maj.nom, phoneNumberId: maj.phoneNumberId });
 });
 
+// -- Etape 103 : statut et ENREGISTREMENT du numero WhatsApp d'un marchand aupres de Meta --
+// Cas visible dans le gestionnaire Meta : le numero est ajoute, le code SMS est valide, mais le statut reste
+// "En attente" avec le message « Enregistrez ce numero en utilisant l'API d'inscription ». Il faut alors appeler
+// POST /<phone_number_id>/register avec un code PIN a 6 chiffres (la 1re fois, ce PIN devient le code de
+// verification en deux etapes du numero). Reserve au SUPER-ADMINISTRATEUR : aucun marchand, ni aucun employe,
+// ne voit ni ne peut appeler ces deux routes. Le PIN n'est ni journalise ni conserve.
+const GRAPH_BASE_URL = process.env.GRAPH_BASE_URL || "https://graph.facebook.com";
+
+function numeroWhatsAppDuMarchand(req, res) {
+  if (req.auth.role !== "superadmin") { res.status(403).json({ erreur: "Réservé au super-administrateur." }); return null; }
+  const entry = engines[req.params.id];
+  if (!entry) { res.status(404).json({ erreur: "Marchand inconnu : " + req.params.id }); return null; }
+  if (entry.merchant.pointDe) { res.status(400).json({ erreur: "Un point de vente n'a pas de numéro WhatsApp : c'est le compte principal qui le porte.", code: "pas_de_numero" }); return null; }
+  const phoneNumberId = entry.merchant.phoneNumberId;
+  if (!phoneNumberId) { res.status(400).json({ erreur: "Aucun phone_number_id n'est enregistré pour ce marchand : renseignez-le d'abord avec le bouton Modifier.", code: "pas_de_numero" }); return null; }
+  if (!WHATSAPP_TOKEN) { res.status(503).json({ erreur: "WHATSAPP_TOKEN n'est pas configuré sur le serveur." }); return null; }
+  return { entry, phoneNumberId };
+}
+
+async function lireStatutNumeroMeta(phoneNumberId) {
+  const url = GRAPH_BASE_URL + "/" + GRAPH_API_VERSION + "/" + encodeURIComponent(phoneNumberId) +
+    "?fields=display_phone_number,verified_name,status,name_status,code_verification_status,quality_rating,platform_type";
+  const reponse = await fetch(url, { headers: { Authorization: "Bearer " + WHATSAPP_TOKEN }, signal: AbortSignal.timeout(15000) });
+  const j = await reponse.json().catch(() => ({}));
+  if (!reponse.ok) {
+    const e = new Error((j.error && j.error.message) || ("Meta a répondu " + reponse.status));
+    e.metaCode = j.error && j.error.code; e.http = reponse.status; throw e;
+  }
+  return {
+    numero: j.display_phone_number || null,
+    nomVerifie: j.verified_name || null,
+    statut: j.status || null,                       // PENDING, CONNECTED, ...
+    statutNom: j.name_status || null,               // APPROVED, PENDING_REVIEW, DECLINED, ...
+    statutCode: j.code_verification_status || null, // VERIFIED, NOT_VERIFIED, ...
+    qualite: j.quality_rating || null,
+    plateforme: j.platform_type || null
+  };
+}
+
+app.get("/api/marchands/:id/whatsapp", protegerAcces, async (req, res) => {
+  const ctx = numeroWhatsAppDuMarchand(req, res); if (!ctx) return;
+  try {
+    res.json(await lireStatutNumeroMeta(ctx.phoneNumberId));
+  } catch (erreur) {
+    res.status(502).json({ erreur: erreur.message, codeMeta: erreur.metaCode || null });
+  }
+});
+
+app.post("/api/marchands/:id/whatsapp/enregistrer", protegerAcces, async (req, res) => {
+  const ctx = numeroWhatsAppDuMarchand(req, res); if (!ctx) return;
+  const pin = String((req.body && req.body.pin) || "").trim();
+  if (!/^\d{6}$/.test(pin)) return res.status(400).json({ erreur: "Le code PIN doit comporter exactement 6 chiffres.", code: "pin_invalide" });
+  try {
+    const reponse = await fetch(GRAPH_BASE_URL + "/" + GRAPH_API_VERSION + "/" + encodeURIComponent(ctx.phoneNumberId) + "/register", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + WHATSAPP_TOKEN, "Content-Type": "application/json" },
+      body: JSON.stringify({ messaging_product: "whatsapp", pin }),
+      signal: AbortSignal.timeout(20000)
+    });
+    const j = await reponse.json().catch(() => ({}));
+    if (!reponse.ok || j.success === false) {
+      return res.status(502).json({ erreur: (j.error && j.error.message) || ("Meta a refusé l'enregistrement (" + reponse.status + ")."), codeMeta: (j.error && j.error.code) || null });
+    }
+    console.log("[" + req.params.id + "] Numéro WhatsApp enregistré auprès de Meta par " + req.auth.adminUser + ".");
+    let statut = null;
+    try { statut = await lireStatutNumeroMeta(ctx.phoneNumberId); } catch (_) { /* le statut sera relu au prochain clic */ }
+    res.json({ ok: true, statut });
+  } catch (erreur) {
+    res.status(502).json({ erreur: erreur.message || "Échec de l'appel à Meta." });
+  }
+});
+
 // Supprime DEFINITIVEMENT un marchand du registre (ex: cree par erreur avec un mauvais "id" ou un mauvais
 // type — les deux seuls champs qu'on ne peut pas corriger via PUT /api/marchands/:id/infos ci-dessus, voir
 // son commentaire). Reserve au super-administrateur. Ne supprime PAS son etat deja enregistre
